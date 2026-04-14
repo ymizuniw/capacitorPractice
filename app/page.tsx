@@ -1,65 +1,133 @@
-import Image from "next/image";
+"use client";
+
+import { supabase } from "@/lib/supabase";
+import { useState, useEffect } from "react";
 
 export default function Home() {
+  const [session, setSession] = useState<any>(null);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
+
+    (async () => {
+      const { App } = await import("@capacitor/app");
+      const { PushNotifications } = await import("@capacitor/push-notifications");
+
+      // 起動時にリスナーを登録
+      await PushNotifications.addListener("pushNotificationActionPerformed", (notification) => {
+        console.log("notification tapped:", JSON.stringify(notification));
+        const data = notification.notification.data;
+        const url = data?.url ?? data?.data?.url;
+        if (url) {
+          alert("遷移先: " + url);
+        }
+      });
+
+      App.addListener("appUrlOpen", async ({ url }) => {
+        console.log("appUrlOpen:", url);
+        if (url.startsWith("com.practice.app://auth-callback")) {
+          const hashPart = url.split("#")[1];
+          if (hashPart) {
+            const params = new URLSearchParams(hashPart);
+            const accessToken = params.get("access_token");
+            const refreshToken = params.get("refresh_token");
+            if (accessToken && refreshToken) {
+              await supabase.auth.setSession({
+                access_token: accessToken,
+                refresh_token: refreshToken,
+              });
+              const { Browser } = await import("@capacitor/browser");
+              await Browser.close();
+              return;
+            }
+          }
+          const urlObj = new URL(url.replace("com.practice.app://auth-callback", "https://dummy.com/auth-callback"));
+          const code = urlObj.searchParams.get("code");
+          if (code) {
+            await supabase.auth.exchangeCodeForSession(code);
+            const { Browser } = await import("@capacitor/browser");
+            await Browser.close();
+          }
+        }
+      });
+    })();
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const handleGoogleLogin = async () => {
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: "com.practice.app://auth-callback",
+        skipBrowserRedirect: true,
+        queryParams: {
+          access_type: "offline",
+          prompt: "consent",
+        },
+      },
+    });
+
+    console.log("data:", JSON.stringify(data));
+    console.log("error:", JSON.stringify(error));
+
+    if (data?.url) {
+      const { Browser } = await import("@capacitor/browser");
+      await Browser.open({ url: data.url });
+    }
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+  };
+
+  const handlePushSetup = async () => {
+    const { PushNotifications } = await import("@capacitor/push-notifications");
+    const permission = await PushNotifications.requestPermissions();
+    console.log("permission:", JSON.stringify(permission));
+
+    if (permission.receive === "granted") {
+      await PushNotifications.register();
+      alert("プッシュ通知の設定完了");
+    } else {
+      alert("通知の権限が拒否されました");
+    }
+  };
+
+  const handleExternalLink = async () => {
+    const { Browser } = await import("@capacitor/browser");
+    await Browser.addListener("browserFinished", async () => {
+      console.log("Browser closed");
+      alert("ブラウザが閉じられました（決済完了の検知タイミング）");
+      await Browser.removeAllListeners();
+    });
+    await Browser.open({ url: "https://example.com" });
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+    <main style={{ padding: 40 }}>
+      {session ? (
+        <>
+          <p>ログイン済み: {session.user.email}</p>
+          <button onClick={handleLogout}>ログアウト</button>
+        </>
+      ) : (
+        <button onClick={handleGoogleLogin}>Google でログイン</button>
+      )}
+      <br /><br />
+      <button onClick={handleExternalLink}>
+        外部リンクを開く（Stripe 相当）
+      </button>
+      <br /><br />
+      <button onClick={handlePushSetup}>
+        プッシュ通知の権限をリクエスト
+      </button>
+    </main>
   );
 }
